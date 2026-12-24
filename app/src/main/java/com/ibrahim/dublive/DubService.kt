@@ -143,11 +143,12 @@ class DubService : Service() {
         val request = Request.Builder().url(url).header("x-goog-api-key", key).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val gen = JSONObject("""{"responseModalities":["AUDIO"],"outputAudioTranscription":{},
+                val gen = JSONObject("""{"responseModalities":["AUDIO"],
                     "translationConfig":{"targetLanguageCode":"ar","echoTargetLanguage":false}}""")
                 webSocket.send(JSONObject().put("setup", JSONObject()
                     .put("model", "models/gemini-3.5-live-translate-preview")
-                    .put("generationConfig", gen)).toString())
+                    .put("generationConfig", gen)
+                    .put("outputAudioTranscription", JSONObject())).toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handle(bytes.utf8())
@@ -274,6 +275,7 @@ class DubService : Service() {
         val wm = getSystemService(WindowManager::class.java)
         val view = TextView(this).apply {
             text = "جارٍ الاتصال…"; textSize = 18f; gravity = Gravity.CENTER; maxLines = 4
+            textDirection = View.TEXT_DIRECTION_RTL
             setTextColor(Color.WHITE); setBackgroundColor(0xB0000000.toInt()); setPadding(24, 12, 24, 12)
         }
         val lp = WindowManager.LayoutParams(-1, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

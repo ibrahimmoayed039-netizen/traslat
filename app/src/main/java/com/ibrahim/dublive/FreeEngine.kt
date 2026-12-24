@@ -39,14 +39,18 @@ class FreeEngine(
     @Volatile private var delivered = false
     // ترجمة فورية للكلام قبل انتهاء الجملة
     @Volatile private var segment = 0
+    private val instant = context.getSharedPreferences("cfg", Context.MODE_PRIVATE).getBoolean("instant", false)
     @Volatile private var translating = false
-    private var lastPartial = ""
+    private var lastCount = 0
+    private var lastSegment = -1
     private var previousLine = ""
 
     private fun live(partial: String) {
-        if (translating || partial == lastPartial || partial.split(" ").size < 2) return
+        if (lastSegment != segment) { lastSegment = segment; lastCount = 0 }
+        val count = partial.split(" ").size
+        if (translating || count < lastCount + 3) return // تحديث كل 3 كلمات ليبقى السطر ثابتاً
         translating = true
-        lastPartial = partial
+        lastCount = count
         val current = segment
         translator.translate(partial)
             .addOnSuccessListener {
@@ -124,10 +128,10 @@ class FreeEngine(
         } else {
             val partial = JSONObject(r.partialResult).optString("partial")
             // لا تنتظر توقف المتحدث عند طول الكلام
-            if (partial.split(" ").size >= 12) {
+            if (partial.split(" ").size >= if (instant) 12 else 22) {
                 val heard = JSONObject(r.finalResult).optString("text")
                 if (heard.isNotBlank()) { segment++; process(heard) }
-            } else live(partial)
+            } else if (instant) live(partial)
         }
     }
 
@@ -147,7 +151,8 @@ private val modelLock = Any()
 
 /** ينزل نموذج Vosk عند أول استخدام */
 fun voskModel(context: Context, lang: String, onMb: (Long) -> Unit = {}): File {
-    val name = mapOf("en" to "vosk-model-small-en-us-0.15", "fr" to "vosk-model-small-fr-0.22",
+    val accurate = lang == "en" && context.getSharedPreferences("cfg", Context.MODE_PRIVATE).getBoolean("accurate", false)
+    val name = if (accurate) "vosk-model-en-us-0.22-lgraph" else mapOf("en" to "vosk-model-small-en-us-0.15", "fr" to "vosk-model-small-fr-0.22",
         "es" to "vosk-model-small-es-0.42", "tr" to "vosk-model-small-tr-0.3").getValue(lang)
     val dir = File(context.filesDir, name)
     modelProgress = onMb // آخر طلب يستلم العداد حتى أثناء تنزيل سابق

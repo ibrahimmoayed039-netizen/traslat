@@ -119,6 +119,16 @@ class MainActivity : ComponentActivity() {
                                 FilterChip(lang == code, { lang = code; prefs.edit().putString("lang", code).apply() }, { Text(name) })
                             }
                         }
+                        var accurate by remember { mutableStateOf(prefs.getBoolean("accurate", false)) }
+                        if (lang == "en") Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(accurate, { accurate = it; prefs.edit().putBoolean("accurate", it).apply() })
+                            Spacer(Modifier.width(10.dp)); Text("تعرف أدق بالإنجليزية (تنزيل أكبر)")
+                        }
+                        var instant by remember { mutableStateOf(prefs.getBoolean("instant", false)) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(instant, { instant = it; prefs.edit().putBoolean("instant", it).apply() })
+                            Spacer(Modifier.width(10.dp)); Text("ترجمة فورية (أسرع وأقل ترابطاً)")
+                        }
                         var provider by remember { mutableStateOf(prefs.getString("provider", "gemini")!!) }
                         if (!free || (fix && provider == "gemini")) OutlinedTextField(key, { key = it.trim(); prefs.edit().putString("key", key).apply() },
                             label = { Text("مفتاح Gemini API") }, singleLine = true,

@@ -33,7 +33,8 @@ object Corrector {
 
     fun translate(config: Config, lang: String, lines: List<String>, previous: List<String>): List<String>? = runCatching {
         val prompt = "These are movie dialogue lines from automatic speech recognition (language: $lang). " +
-            "Using the context, fix likely recognition errors and translate each line into natural Arabic. " +
+            "Using the context, fix likely recognition errors and translate each line into natural Modern Standard Arabic " +
+            "as concise film subtitles. Translate idioms by meaning, keep names and gender consistent. " +
             "Return only a JSON array of exactly ${lines.size} strings, same order. " +
             "Previous lines, context only: ${JSONArray(previous)}\nLines: ${JSONArray(lines)}"
         val gemini = config.provider == "gemini"
