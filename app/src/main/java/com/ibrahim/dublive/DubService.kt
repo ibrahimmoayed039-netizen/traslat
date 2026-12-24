@@ -273,7 +273,7 @@ class DubService : Service() {
     private fun showOverlay() {
         val wm = getSystemService(WindowManager::class.java)
         val view = TextView(this).apply {
-            text = "جارٍ الاتصال…"; textSize = 18f; gravity = Gravity.CENTER; maxLines = 3
+            text = "جارٍ الاتصال…"; textSize = 18f; gravity = Gravity.CENTER; maxLines = 4
             setTextColor(Color.WHITE); setBackgroundColor(0xB0000000.toInt()); setPadding(24, 12, 24, 12)
         }
         val lp = WindowManager.LayoutParams(-1, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

@@ -37,11 +37,33 @@ class FreeEngine(
         set(value) { field = value; if (value) tts?.stop() }
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var delivered = false
+    // ترجمة فورية للكلام قبل انتهاء الجملة
+    @Volatile private var segment = 0
+    @Volatile private var translating = false
+    private var lastPartial = ""
+    private var previousLine = ""
+
+    private fun live(partial: String) {
+        if (translating || partial == lastPartial || partial.split(" ").size < 2) return
+        translating = true
+        lastPartial = partial
+        val current = segment
+        translator.translate(partial)
+            .addOnSuccessListener {
+                if (!closed && !paused && current == segment) {
+                    delivered = true
+                    onText(if (previousLine.isEmpty()) it else "$previousLine\n$it")
+                }
+            }
+            .addOnCompleteListener { translating = false }
+    }
+
     private val history = ArrayDeque<String>()
 
     private fun deliver(arabic: String) = main.post {
         if (!closed && !paused) {
             delivered = true
+            previousLine = arabic.takeLast(70)
             onText(arabic)
             tts?.speak(arabic, TextToSpeech.QUEUE_ADD, null, "line")
         }
@@ -98,16 +120,14 @@ class FreeEngine(
         val r = recognizer ?: return
         if (r.acceptWaveForm(buffer, length)) {
             val heard = JSONObject(r.result).optString("text")
-            if (heard.isNotBlank()) process(heard)
+            if (heard.isNotBlank()) { segment++; process(heard) }
         } else {
             val partial = JSONObject(r.partialResult).optString("partial")
             // لا تنتظر توقف المتحدث عند طول الكلام
             if (partial.split(" ").size >= 12) {
                 val heard = JSONObject(r.finalResult).optString("text")
-                if (heard.isNotBlank()) process(heard)
-            } else if (!delivered && partial.isNotBlank()) main.post {
-                if (!closed && !paused && !delivered) onStatus("أسمع: " + partial.takeLast(60))
-            }
+                if (heard.isNotBlank()) { segment++; process(heard) }
+            } else live(partial)
         }
     }
 
