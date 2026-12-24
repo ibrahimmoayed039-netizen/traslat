@@ -1,0 +1,22 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: مفتاح التوقيع
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+          PW: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEY" && test -n "$PW" || { echo "أضف KEYSTORE_BASE64 و KEYSTORE_PASSWORD في Secrets"; exit 1; }
+          echo "$KEY" | base64 -d > dublive.jks
+          echo "storePassword=$PW" > keystore.properties
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: DubLive-apk, path: app/build/outputs/apk/debug/app-debug.apk }
