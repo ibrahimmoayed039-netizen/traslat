@@ -21,7 +21,7 @@ class FreeEngine(
     private val context: Context,
     private val lang: String,
     private val dub: Boolean,
-    private val fixKey: String?,
+    private val fix: Corrector.Config?,
     private val onStatus: (String) -> Unit,
     private val onText: (String) -> Unit,
     private val onReady: () -> Unit
@@ -36,23 +36,26 @@ class FreeEngine(
     @Volatile var paused = false
         set(value) { field = value; if (value) tts?.stop() }
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var delivered = false
     private val history = ArrayDeque<String>()
 
     private fun deliver(arabic: String) = main.post {
         if (!closed && !paused) {
+            delivered = true
             onText(arabic)
             tts?.speak(arabic, TextToSpeech.QUEUE_ADD, null, "line")
         }
     }
 
     private fun process(heard: String) {
-        val key = fixKey
-        if (key == null) {
+        val config = fix
+        if (config == null) {
             translator.translate(heard).addOnSuccessListener { deliver(it) }
+                .addOnFailureListener { deliver("تعذرت الترجمة: ${it.message}") }
             return
         }
         worker.execute {
-            val fixed = Corrector.translate(key, lang, listOf(heard), history.toList())?.first()
+            val fixed = Corrector.translate(config, lang, listOf(heard), history.toList())?.first()
             history.addLast(heard)
             if (history.size > 5) history.removeFirst()
             if (fixed != null) deliver(fixed)
@@ -63,11 +66,13 @@ class FreeEngine(
     fun prepare() {
         if (dub) tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("ar")
+                val result = tts?.setLanguage(Locale("ar"))
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED)
+                    android.widget.Toast.makeText(context, "الصوت العربي غير مثبت، ثبته من إعدادات تحويل النص إلى كلام", 1).show()
                 tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).build())
             }
         }
-        onStatus("جارٍ تنزيل نماذج اللغة (أول مرة فقط)…")
+        onStatus("جارٍ التجهيز…")
         translator.downloadModelIfNeeded()
             .addOnSuccessListener { loadSpeechModel() }
             .addOnFailureListener { onStatus("تعذر تنزيل الترجمة: ${it.message}") }
@@ -75,7 +80,8 @@ class FreeEngine(
 
     private fun loadSpeechModel() = thread {
         try {
-            val dir = voskModel(context, lang)
+            val dir = voskModel(context, lang) { mb -> main.post { if (!closed) onStatus("تنزيل نموذج الصوت: $mb MB") } }
+            main.post { if (!closed) onStatus("جارٍ تحميل النموذج…") }
             val m = Model(dir.absolutePath)
             val r = Recognizer(m, 16000f)
             synchronized(this) {
@@ -93,6 +99,15 @@ class FreeEngine(
         if (r.acceptWaveForm(buffer, length)) {
             val heard = JSONObject(r.result).optString("text")
             if (heard.isNotBlank()) process(heard)
+        } else {
+            val partial = JSONObject(r.partialResult).optString("partial")
+            // لا تنتظر توقف المتحدث عند طول الكلام
+            if (partial.split(" ").size >= 12) {
+                val heard = JSONObject(r.finalResult).optString("text")
+                if (heard.isNotBlank()) process(heard)
+            } else if (!delivered && partial.isNotBlank()) main.post {
+                if (!closed && !paused && !delivered) onStatus("أسمع: " + partial.takeLast(60))
+            }
         }
     }
 
@@ -107,19 +122,40 @@ class FreeEngine(
     }
 }
 
+private val modelLock = Any()
+@Volatile private var modelProgress: (Long) -> Unit = {}
+
 /** ينزل نموذج Vosk عند أول استخدام */
-@Synchronized
-fun voskModel(context: Context, lang: String): File {
+fun voskModel(context: Context, lang: String, onMb: (Long) -> Unit = {}): File {
     val name = mapOf("en" to "vosk-model-small-en-us-0.15", "fr" to "vosk-model-small-fr-0.22",
         "es" to "vosk-model-small-es-0.42", "tr" to "vosk-model-small-tr-0.3").getValue(lang)
     val dir = File(context.filesDir, name)
-    if (!dir.exists()) download(context, name, dir)
+    modelProgress = onMb // آخر طلب يستلم العداد حتى أثناء تنزيل سابق
+    synchronized(modelLock) {
+        if (!dir.exists()) download(context, name, dir) { modelProgress(it) }
+    }
     return dir
 }
 
-private fun download(context: Context, name: String, dir: File) {
+private fun download(context: Context, name: String, dir: File, onMb: (Long) -> Unit) {
     val tmp = File(context.cacheDir, "vosk_tmp").apply { deleteRecursively(); mkdirs() }
-    ZipInputStream(URL("https://alphacephei.com/vosk/models/$name.zip").openStream()).use { zip ->
+    val connection = URL("https://alphacephei.com/vosk/models/$name.zip").openConnection()
+    connection.connectTimeout = 20000
+    connection.readTimeout = 30000
+    var total = 0L
+    var shown = -1L
+    val counted = object : java.io.FilterInputStream(connection.getInputStream()) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) {
+                total += n
+                val mb = total / 1_000_000
+                if (mb != shown) { shown = mb; onMb(mb) }
+            }
+            return n
+        }
+    }
+    ZipInputStream(counted).use { zip ->
         while (true) {
             val entry = zip.nextEntry ?: break
             val out = File(tmp, entry.name)

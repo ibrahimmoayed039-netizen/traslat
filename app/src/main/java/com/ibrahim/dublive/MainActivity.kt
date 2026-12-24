@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -30,8 +32,11 @@ class MainActivity : ComponentActivity() {
 
     private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data ?: return@registerForActivityResult
-        if (r.resultCode == RESULT_OK) startForegroundService(
-            Intent(this, DubService::class.java).putExtra("code", r.resultCode).putExtra("data", data))
+        if (r.resultCode == RESULT_OK) {
+            stopService(Intent(this, DubService::class.java)) // لتطبيق الإعدادات الجديدة
+            startForegroundService(
+                Intent(this, DubService::class.java).putExtra("code", r.resultCode).putExtra("data", data))
+        }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (it[Manifest.permission.RECORD_AUDIO] == false) toast("يلزم إذن تسجيل الصوت")
@@ -53,10 +58,10 @@ class MainActivity : ComponentActivity() {
             busy = true
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val lang = prefs.getString("lang", "en")!!
-            val fixKey = prefs.getString("key", "")!!.takeIf { prefs.getBoolean("fix", false) && it.isNotBlank() }
-            var note = if (prefs.getBoolean("fix", false) && fixKey == null) "لا يوجد مفتاح، لم يتم التصحيح" else ""
+            val fix = Corrector.config(prefs)
+            var note = if (prefs.getBoolean("fix", false) && fix == null) "بيانات المزود ناقصة، لم يتم التصحيح" else ""
             thread {
-                val result = runCatching { translateVideo(applicationContext, uri, lang, fixKey, { s -> runOnUiThread { status = s } }, { note = it }) }
+                val result = runCatching { translateVideo(applicationContext, uri, lang, fix, { s -> runOnUiThread { status = s } }, { note = it }) }
                 runOnUiThread {
                     busy = false
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -69,8 +74,19 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
+    @Composable
+    private fun Field(name: String, label: String, secret: Boolean) {
+        var value by remember(name) { mutableStateOf(prefs.getString(name, "")!!) }
+        OutlinedTextField(value, { value = it.trim(); prefs.edit().putString(name, value).apply() },
+            label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+    }
+
     private fun start() {
-        if ((!prefs.getBoolean("free", false) || prefs.getBoolean("fix", false)) && prefs.getString("key", "").isNullOrBlank()) return toast("أدخل مفتاح API أولاً")
+        val free = prefs.getBoolean("free", false)
+        if (!free && prefs.getString("key", "").isNullOrBlank()) return toast("أدخل مفتاح Gemini أولاً")
+        if (free && prefs.getBoolean("fix", false) && Corrector.config(prefs) == null)
+            return toast("أكمل بيانات مزود التصحيح أو أطفئ التصحيح")
         if (!Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return toast("فعّل الظهور فوق التطبيقات ثم اضغط بدء")
@@ -103,7 +119,8 @@ class MainActivity : ComponentActivity() {
                                 FilterChip(lang == code, { lang = code; prefs.edit().putString("lang", code).apply() }, { Text(name) })
                             }
                         }
-                        if (!free || fix) OutlinedTextField(key, { key = it.trim(); prefs.edit().putString("key", key).apply() },
+                        var provider by remember { mutableStateOf(prefs.getString("provider", "gemini")!!) }
+                        if (!free || (fix && provider == "gemini")) OutlinedTextField(key, { key = it.trim(); prefs.edit().putString("key", key).apply() },
                             label = { Text("مفتاح Gemini API") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -114,6 +131,16 @@ class MainActivity : ComponentActivity() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(fix, { fix = it; prefs.edit().putBoolean("fix", it).apply() })
                             Spacer(Modifier.width(10.dp)); Text("تصحيح حسب السياق (للوضع المجاني والملفات)")
+                        }
+                        if (fix) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("gemini" to "Gemini", "groq" to "Groq", "openrouter" to "OpenRouter", "cloudflare" to "Cloudflare").forEach { (value, name) ->
+                                    FilterChip(provider == value, { provider = value; prefs.edit().putString("provider", value).apply() }, { Text(name) })
+                                }
+                            }
+                            if (provider != "gemini") Field(Corrector.keyName(provider), "مفتاح API", true)
+                            if (provider == "cloudflare") Field("cf_account", "Account ID", false)
+                            Field("model_$provider", "النموذج (فارغ = ${Corrector.defaultModels[provider]})", false)
                         }
                         var size by remember { mutableStateOf(prefs.getFloat("size", 18f)) }
                         var alpha by remember { mutableStateOf(prefs.getFloat("alpha", 0.7f)) }

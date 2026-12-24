@@ -33,6 +33,7 @@ class DubService : Service() {
     private var overlay: TextView? = null
     private var line = ""
     private var mode = "both"
+    @Volatile private var gotText = false
     @Volatile private var paused = false
     private var hidden = false
     private var controls: View? = null
@@ -63,7 +64,7 @@ class DubService : Service() {
             val cfg = getSharedPreferences("cfg", MODE_PRIVATE)
             if (cfg.getBoolean("free", false)) {
                 free = FreeEngine(this, cfg.getString("lang", "en")!!, mode != "sub",
-                    cfg.getString("key", "")!!.takeIf { cfg.getBoolean("fix", false) && it.isNotBlank() },
+                    Corrector.config(cfg),
                     onStatus = { show(it) }, onText = { subtitle(it) },
                     onReady = { ready = true; show("جاهز، شغّل الفيلم") }).also { it.prepare() }
             } else {
@@ -93,9 +94,26 @@ class DubService : Service() {
         r.startRecording()
         thread {
             val buf = ByteArray(3200) // 100ms
+            var lastSound = SystemClock.elapsedRealtime()
+            var state = 0 // 1 صمت، 2 صوت
             while (running) {
                 val n = r.read(buf, 0, buf.size)
                 if (n < 0) break
+                // تشخيص حتى ظهور أول ترجمة
+                if (ready && !paused && !gotText) {
+                    val now = SystemClock.elapsedRealtime()
+                    var loud = false
+                    for (i in 1 until n step 2) if (Math.abs(buf[i].toInt()) > 1) { loud = true; break }
+                    if (loud) lastSound = now
+                    val next = if (loud) 2 else if (now - lastSound > 5000) 1 else state
+                    if (next != state) {
+                        state = next
+                        main.post {
+                            if (running && !gotText) show(if (next == 2) "يصل الصوت، أتعرف على الكلام…"
+                                else "لا يصل صوت من الفيديو، قد يمنع التطبيق التقاطه")
+                        }
+                    }
+                }
                 if (n > 0 && ready && !paused && free != null) free?.feed(buf, n)
                 else if (n > 0 && ready && !paused) {
                     val audio = JSONObject().put("data", Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
@@ -189,6 +207,7 @@ class DubService : Service() {
 
     private fun subtitle(s: String) {
         if (paused) return
+        gotText = true
         if (mode == "dub") overlay?.visibility = View.GONE else show(s)
     }
 
@@ -199,7 +218,7 @@ class DubService : Service() {
             player.execute { runCatching { track?.pause(); track?.flush(); track?.play() } }
             line = ""
             show("متوقف مؤقتاً")
-        } else show("…")
+        } else show("جارٍ الاستماع…")
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -254,7 +273,7 @@ class DubService : Service() {
     private fun showOverlay() {
         val wm = getSystemService(WindowManager::class.java)
         val view = TextView(this).apply {
-            text = "جارٍ الاتصال…"; textSize = 18f; gravity = Gravity.CENTER
+            text = "جارٍ الاتصال…"; textSize = 18f; gravity = Gravity.CENTER; maxLines = 3
             setTextColor(Color.WHITE); setBackgroundColor(0xB0000000.toInt()); setPadding(24, 12, 24, 12)
         }
         val lp = WindowManager.LayoutParams(-1, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

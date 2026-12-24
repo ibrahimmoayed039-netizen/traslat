@@ -16,7 +16,7 @@ import java.util.Locale
 private class Word(val text: String, val start: Double, val end: Double)
 
 /** يحول فيديو من الهاتف إلى ترجمة SRT عربية. يعمل في خيط خلفي. */
-fun translateVideo(context: Context, uri: Uri, lang: String, fixKey: String?, progress: (String) -> Unit, warn: (String) -> Unit): String {
+fun translateVideo(context: Context, uri: Uri, lang: String, fix: Corrector.Config?, progress: (String) -> Unit, warn: (String) -> Unit): String {
     val translator = Translation.getClient(
         TranslatorOptions.Builder().setSourceLanguage(lang).setTargetLanguage("ar").build())
     try {
@@ -33,11 +33,11 @@ fun translateVideo(context: Context, uri: Uri, lang: String, fixKey: String?, pr
         }
         val source = lines.map { line -> line.joinToString(" ") { it.text } }
         val fixed = arrayOfNulls<String>(source.size)
-        if (fixKey != null) {
+        if (fix != null) {
             source.indices.chunked(40).forEach { part ->
                 progress("تصحيح السياق ${part.first() + 1} من ${source.size}")
                 val previous = source.subList(maxOf(0, part.first() - 5), part.first())
-                Corrector.translate(fixKey, lang, part.map { source[it] }, previous)
+                Corrector.translate(fix, lang, part.map { source[it] }, previous)
                     ?.forEachIndexed { i, text -> fixed[part[i]] = text }
             }
             val missed = fixed.count { it == null }
